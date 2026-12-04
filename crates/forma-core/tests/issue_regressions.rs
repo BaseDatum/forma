@@ -722,3 +722,45 @@ fn issue_187_glb_primitive_without_material_keeps_the_default() {
     assert_eq!(p.materials[0], forma_core::Material::default());
     assert_eq!(p.faces.iter().filter(|f| f.mat_id == 0).count(), 12);
 }
+
+#[test]
+fn high_res_sphere_no_false_self_intersection_and_catches_real_crossings() {
+    use forma_core::boolean::has_self_intersections;
+
+    // Previously tripped tris_overlap_3d's fixed 1e-7*scale plane slab near poles (sin_theta ~ 5e-4)
+    for (r, segs) in [(1.6, 330usize), (0.01, 384), (100.0, 384)] {
+        let mut sp = forma_core::primitives::make_sphere(r, segs, segs / 2, 1);
+        assert!(!has_self_intersections(&sp), "clean sphere(r={r}, segs={segs}) must not self-intersect");
+        // Also verify translation far from the origin does not introduce plane cancellation error
+        sp.translate(Vec3::new(1.0e5 * r, -5.0e4 * r, 2.5e4 * r));
+        assert!(!has_self_intersections(&sp), "translated sphere(r={r}, segs={segs}) must not self-intersect");
+    }
+
+    // Genuine self-intersection: dragging north pole through the south hemisphere must still be caught
+    let mut inverted = forma_core::primitives::make_sphere(1.6, 64, 32, 1);
+    let north_idx = inverted
+        .verts
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.z.total_cmp(&b.1.z))
+        .unwrap()
+        .0;
+    inverted.verts[north_idx] = Vec3::new(0.0, 0.0, -3.0);
+    assert!(
+        has_self_intersections(&inverted),
+        "sphere with north pole plunged through south hemisphere must be flagged"
+    );
+
+    // Genuine shallow-angle crossing (~0.005 rad dihedral) between two shells must still be caught
+    let mut shallow = PolyMesh::new();
+    let base = forma_core::primitives::make_box(4.0, 4.0, 0.2, 1);
+    let mut tilted = forma_core::primitives::make_box(4.0, 4.0, 0.2, 2);
+    tilted.rotate_deg(0.3, 0.0, 0.0); // ~0.0052 rad shallow crossing
+    tilted.translate(Vec3::new(0.0, 0.0, 0.195));
+    shallow.append_mesh(&base);
+    shallow.append_mesh(&tilted);
+    assert!(
+        has_overlapping_components(&shallow),
+        "shallow-angle crossing shells must still be detected"
+    );
+}

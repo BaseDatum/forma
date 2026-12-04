@@ -208,7 +208,10 @@ impl Scene {
             strict_manifold: false,
             allow_fs_import: true,
             fs_import_root: None,
-            max_faces_per_part: 200_000,
+            // Accommodates high-resolution primitives up to SEGS_MAX_SPHERE (2048x1024 = 2.1M faces
+            // for sphere/torus, up to 2048x2048 + 2 = 4.2M faces for max thread); embedders with
+            // tighter ceilings override `scene.max_faces_per_part`.
+            max_faces_per_part: 5_000_000,
             max_statements: 4_096,
             assets: BTreeMap::new(),
             query_notes: Vec::new(),

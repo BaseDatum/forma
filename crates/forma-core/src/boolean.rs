@@ -3358,56 +3358,80 @@ fn tri_plane_overlap_interval(tri: &[Vec3; 3], dists: [f64; 3], line_dir: Vec3, 
 }
 
 fn tris_overlap_3d(a: &Tri, b: &Tri, scale: f64) -> bool {
-    let s = scale.max(1e-9);
-    let plane_eps = 1e-7 * s;
+    let scale = scale.max(1e-9);
+    let coplanar_eps = 1e-7 * scale;
+    // Relative differences avoid catastrophic cancellation when the mesh is far from the origin.
     let da = [
-        b.normal.dot(a.v[0]) - b.w,
-        b.normal.dot(a.v[1]) - b.w,
-        b.normal.dot(a.v[2]) - b.w,
+        b.normal.dot(a.v[0] - b.v[0]),
+        b.normal.dot(a.v[1] - b.v[0]),
+        b.normal.dot(a.v[2] - b.v[0]),
     ];
-    if (da[0] > plane_eps && da[1] > plane_eps && da[2] > plane_eps)
-        || (da[0] < -plane_eps && da[1] < -plane_eps && da[2] < -plane_eps)
+    if (da[0] > coplanar_eps && da[1] > coplanar_eps && da[2] > coplanar_eps)
+        || (da[0] < -coplanar_eps && da[1] < -coplanar_eps && da[2] < -coplanar_eps)
     {
         return false;
     }
     let db = [
-        a.normal.dot(b.v[0]) - a.w,
-        a.normal.dot(b.v[1]) - a.w,
-        a.normal.dot(b.v[2]) - a.w,
+        a.normal.dot(b.v[0] - a.v[0]),
+        a.normal.dot(b.v[1] - a.v[0]),
+        a.normal.dot(b.v[2] - a.v[0]),
     ];
-    if (db[0] > plane_eps && db[1] > plane_eps && db[2] > plane_eps)
-        || (db[0] < -plane_eps && db[1] < -plane_eps && db[2] < -plane_eps)
+    if (db[0] > coplanar_eps && db[1] > coplanar_eps && db[2] > coplanar_eps)
+        || (db[0] < -coplanar_eps && db[1] < -coplanar_eps && db[2] < -coplanar_eps)
     {
         return false;
     }
     let line_dir = a.normal.cross(b.normal);
-    if line_dir.len_sq() < 1e-6 {
-        // Parallel or nearly parallel planes: only count as overlapping if genuinely coplanar
-        // and their 2D projections share positive area.
-        if da.iter().any(|d| d.abs() > plane_eps) || db.iter().any(|d| d.abs() > plane_eps) {
+    let sin_sq = line_dir.len_sq();
+    if sin_sq < 1e-12 {
+        if da.iter().any(|d| d.abs() > coplanar_eps) || db.iter().any(|d| d.abs() > coplanar_eps) {
             return false;
         }
         let area = coplanar_tris_overlap_area(&a.v, &b.v, a.normal);
-        let area_eps = 1e-10 * s * s;
+        let area_eps = 1e-10 * scale * scale;
         return area > area_eps;
     }
-    // Non-parallel planes: a triangle strictly on one side of the other's plane cannot intersect it.
-    if (da[0] > 0.0 && da[1] > 0.0 && da[2] > 0.0)
-        || (da[0] < 0.0 && da[1] < 0.0 && da[2] < 0.0)
-        || (db[0] > 0.0 && db[1] > 0.0 && db[2] > 0.0)
-        || (db[0] < 0.0 && db[1] < 0.0 && db[2] < 0.0)
+
+    // Non-coplanar planes meet along a unique line L with direction `d`.
+    // A point in plane(a) at 3D distance `delta` from L lies at signed distance `delta * sin_theta`
+    // from plane(b). Using a fixed `1e-7 * scale` slab here inflates L into a strip of width
+    // `2 * 1e-7 * scale / sin_theta`, which pulls off-line vertices of adjacent smooth-surface
+    // quads (e.g. near UV-sphere poles where sin_theta ~ 5e-4) onto L and causes false overlaps.
+    // Classify against the exact plane up to sin_theta-scaled local rounding tolerance instead.
+    let sin_theta = sin_sq.sqrt();
+    let local_scale_a = (a.v[0] - b.v[0])
+        .len_sq()
+        .max((a.v[1] - b.v[0]).len_sq())
+        .max((a.v[2] - b.v[0]).len_sq())
+        .sqrt()
+        .max(1e-12 * scale);
+    let local_scale_b = (b.v[0] - a.v[0])
+        .len_sq()
+        .max((b.v[1] - a.v[0]).len_sq())
+        .max((b.v[2] - a.v[0]).len_sq())
+        .sqrt()
+        .max(1e-12 * scale);
+    let eps_a = (1e-10 * local_scale_a * sin_theta).max(1e-13 * local_scale_a);
+    let eps_b = (1e-10 * local_scale_b * sin_theta).max(1e-13 * local_scale_b);
+    if (da[0] > eps_a && da[1] > eps_a && da[2] > eps_a)
+        || (da[0] < -eps_a && da[1] < -eps_a && da[2] < -eps_a)
     {
         return false;
     }
-    let d = line_dir.normalized();
-    let exact_eps = 1e-12 * s;
-    let Some((ta0, ta1)) = tri_plane_overlap_interval(&a.v, da, d, exact_eps) else {
+    if (db[0] > eps_b && db[1] > eps_b && db[2] > eps_b)
+        || (db[0] < -eps_b && db[1] < -eps_b && db[2] < -eps_b)
+    {
+        return false;
+    }
+
+    let d = line_dir / sin_theta;
+    let Some((ta0, ta1)) = tri_plane_overlap_interval(&a.v, da, d, eps_a) else {
         return false;
     };
-    let Some((tb0, tb1)) = tri_plane_overlap_interval(&b.v, db, d, exact_eps) else {
+    let Some((tb0, tb1)) = tri_plane_overlap_interval(&b.v, db, d, eps_b) else {
         return false;
     };
-    ta0.max(tb0) < ta1.min(tb1) - plane_eps
+    ta0.max(tb0) < ta1.min(tb1) - coplanar_eps
 }
 
 pub(crate) fn connected_face_groups(mesh: &PolyMesh) -> Vec<Vec<usize>> {
@@ -3819,7 +3843,7 @@ pub fn has_self_intersections(mesh: &PolyMesh) -> bool {
 }
 
 /// Candidate triangle-pair visits the strict/observe self-intersection check may spend.
-pub const SELF_INTERSECTION_BUDGET: u64 = 40_000_000;
+pub const SELF_INTERSECTION_BUDGET: u64 = 400_000_000;
 
 /// `has_self_intersections` with a work budget (candidate triangle pairs visited). Returns
 /// `Unverified` when the budget runs out before the mesh could be cleared.
@@ -3833,11 +3857,17 @@ pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (O
     // World axes first; thin diagonal geometry that defeats axis-aligned boxes gets fast
     // probes in the dominant edge frame and deterministic fallback frames before spending the
     // full budget.
-    let probe = budget.min(OVERLAP_WORLD_BUDGET);
-    let first = self_intersection_pass(mesh, None, probe);
-    if first.0 != OverlapCheck::Unverified || budget <= OVERLAP_WORLD_BUDGET {
+    // Scale the world-axis threshold with face count so healthy multi-million-triangle meshes
+    // (e.g. sphere/torus/thread at max segs) finish in one pass while smaller pathological sliver
+    // layouts still switch frames early at OVERLAP_WORLD_BUDGET.
+    let world_budget = OVERLAP_WORLD_BUDGET
+        .max((mesh.faces.len() as u64).saturating_mul(96))
+        .min(budget);
+    let first = self_intersection_pass(mesh, None, world_budget);
+    if first.0 != OverlapCheck::Unverified || budget <= world_budget {
         return first;
     }
+    let probe = budget.min(OVERLAP_WORLD_BUDGET);
     let dom = dominant_edge_frame(mesh);
     let second = self_intersection_pass(mesh, Some(dom), probe);
     if second.0 != OverlapCheck::Unverified {
@@ -3850,6 +3880,13 @@ pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (O
         }
     }
     self_intersection_pass(mesh, Some(dom), budget)
+}
+
+#[derive(Clone, Copy)]
+struct SelfNodeMeta {
+    max_idx: u32,
+    common: [usize; 3],
+    common_len: u8,
 }
 
 fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64) -> (OverlapCheck, Option<Vec3>) {
@@ -3900,52 +3937,159 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
         return (OverlapCheck::Clear, None);
     }
     let bvh = TriBvh::build(&tris);
-    let mut hits: Vec<u32> = Vec::with_capacity(32);
 
-    for i in 0..nt {
-        let vi = tri_v[i];
-        let ti = &tris[i];
-        bvh.query_aabb(&ti.aabb, aabb_eps, &mut hits);
-        work = work.saturating_add(hits.len() as u64 + 1);
-        if work > budget {
-            return (OverlapCheck::Unverified, None);
-        }
-        for &j_u32 in &hits {
-            let j = j_u32 as usize;
-            if j <= i {
-                continue;
-            }
-            let vj = tri_v[j];
-            // Skip topologically adjacent triangles sharing any vertex
-            if vi[0] == vj[0] || vi[0] == vj[1] || vi[0] == vj[2]
-                || vi[1] == vj[0] || vi[1] == vj[1] || vi[1] == vj[2]
-                || vi[2] == vj[0] || vi[2] == vj[1] || vi[2] == vj[2]
-            {
-                continue;
-            }
-            let tj = &tris[j];
-            // Skip triangles meeting at a coincident unwelded vertex
-            let mut shares_pos = false;
-            'pos_chk: for p in &ti.v {
-                for q in &tj.v {
-                    if (*p - *q).len_sq() <= weld_sq {
-                        shares_pos = true;
-                        break 'pos_chk;
+    // Precompute per-node max triangle index and common shared vertices bottom-up.
+    // Because TriBvh::build_rec allocates parents before children, reverse order visits
+    // all children before their parent. This prunes j <= i subtrees and O(N^2) pole/apex
+    // triangle fans (e.g. high-res spheres, cones, revolves) in O(1) without skipping any
+    // non-adjacent pair.
+    let mut meta = vec![
+        SelfNodeMeta {
+            max_idx: 0,
+            common: [0; 3],
+            common_len: 0,
+        };
+        bvh.nodes.len()
+    ];
+    for ni in (0..bvh.nodes.len()).rev() {
+        let node = &bvh.nodes[ni];
+        if node.count > 0 {
+            let s = node.left as usize;
+            let e = s + node.count as usize;
+            let first = bvh.indices[s];
+            let mut max_idx = first;
+            let mut common = tri_v[first as usize];
+            let mut common_len = 3usize;
+            for &ti_u32 in &bvh.indices[s + 1..e] {
+                if ti_u32 > max_idx {
+                    max_idx = ti_u32;
+                }
+                if common_len > 0 {
+                    let tv = tri_v[ti_u32 as usize];
+                    let mut k = 0usize;
+                    while k < common_len {
+                        let cv = common[k];
+                        if cv == tv[0] || cv == tv[1] || cv == tv[2] {
+                            k += 1;
+                        } else {
+                            common_len -= 1;
+                            common[k] = common[common_len];
+                        }
                     }
                 }
             }
-            if shares_pos {
+            meta[ni] = SelfNodeMeta {
+                max_idx,
+                common,
+                common_len: common_len as u8,
+            };
+        } else {
+            let l = meta[node.left as usize];
+            let r = meta[node.right as usize];
+            let mut common = [0usize; 3];
+            let mut common_len = 0u8;
+            for lk in 0..l.common_len as usize {
+                let cv = l.common[lk];
+                for rk in 0..r.common_len as usize {
+                    if cv == r.common[rk] {
+                        common[common_len as usize] = cv;
+                        common_len += 1;
+                        break;
+                    }
+                }
+            }
+            meta[ni] = SelfNodeMeta {
+                max_idx: l.max_idx.max(r.max_idx),
+                common,
+                common_len,
+            };
+        }
+    }
+
+    let mut stack: SmallVec<[u32; 64]> = SmallVec::new();
+    for i in 0..nt {
+        let vi = tri_v[i];
+        let ti = &tris[i];
+        work = work.saturating_add(1);
+        if work > budget {
+            return (OverlapCheck::Unverified, None);
+        }
+        if bvh.nodes.is_empty() || !bvh.root_aabb.overlaps(&ti.aabb, aabb_eps) {
+            continue;
+        }
+        stack.clear();
+        stack.push(0);
+        while let Some(ni) = stack.pop() {
+            let nm = &meta[ni as usize];
+            if nm.max_idx <= i as u32 {
                 continue;
             }
-            if tris_overlap_3d(ti, tj, 1.0) {
-                let witness = (mesh.verts[vi[0]]
-                    + mesh.verts[vi[1]]
-                    + mesh.verts[vi[2]]
-                    + mesh.verts[vj[0]]
-                    + mesh.verts[vj[1]]
-                    + mesh.verts[vj[2]])
-                    * (1.0 / 6.0);
-                return (OverlapCheck::Overlap, Some(witness));
+            let mut subtree_shares_v = false;
+            for ck in 0..nm.common_len as usize {
+                let cv = nm.common[ck];
+                if cv == vi[0] || cv == vi[1] || cv == vi[2] {
+                    subtree_shares_v = true;
+                    break;
+                }
+            }
+            if subtree_shares_v {
+                continue;
+            }
+            let node = &bvh.nodes[ni as usize];
+            if !node.aabb.overlaps(&ti.aabb, aabb_eps) {
+                continue;
+            }
+            if node.count > 0 {
+                let s = node.left as usize;
+                let e = s + node.count as usize;
+                work = work.saturating_add(node.count as u64);
+                if work > budget {
+                    return (OverlapCheck::Unverified, None);
+                }
+                for &j_u32 in &bvh.indices[s..e] {
+                    let j = j_u32 as usize;
+                    if j <= i {
+                        continue;
+                    }
+                    let vj = tri_v[j];
+                    // Skip topologically adjacent triangles sharing any vertex
+                    if vi[0] == vj[0] || vi[0] == vj[1] || vi[0] == vj[2]
+                        || vi[1] == vj[0] || vi[1] == vj[1] || vi[1] == vj[2]
+                        || vi[2] == vj[0] || vi[2] == vj[1] || vi[2] == vj[2]
+                    {
+                        continue;
+                    }
+                    let tj = &tris[j];
+                    if !ti.aabb.overlaps(&tj.aabb, aabb_eps) {
+                        continue;
+                    }
+                    // Skip triangles meeting at a coincident unwelded vertex
+                    let mut shares_pos = false;
+                    'pos_chk: for p in &ti.v {
+                        for q in &tj.v {
+                            if (*p - *q).len_sq() <= weld_sq {
+                                shares_pos = true;
+                                break 'pos_chk;
+                            }
+                        }
+                    }
+                    if shares_pos {
+                        continue;
+                    }
+                    if tris_overlap_3d(ti, tj, 1.0) {
+                        let witness = (mesh.verts[vi[0]]
+                            + mesh.verts[vi[1]]
+                            + mesh.verts[vi[2]]
+                            + mesh.verts[vj[0]]
+                            + mesh.verts[vj[1]]
+                            + mesh.verts[vj[2]])
+                            * (1.0 / 6.0);
+                        return (OverlapCheck::Overlap, Some(witness));
+                    }
+                }
+            } else {
+                stack.push(node.left);
+                stack.push(node.right);
             }
         }
     }
