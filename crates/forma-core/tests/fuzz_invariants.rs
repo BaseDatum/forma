@@ -476,7 +476,7 @@ fn run_chain(seed: u64) -> Result<(), String> {
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let mut s = Scene::new();
     s.strict_manifold = true;
-    s.max_faces_per_part = 20_000;
+    s.max_faces_per_part = 4_000;
     let mut trace: Vec<String> = Vec::new();
     let made = chain_primitive(&mut s, "p", &mut rng);
     trace.push(format!("prim:{}", if made.is_ok() { "ok" } else { "err" }));

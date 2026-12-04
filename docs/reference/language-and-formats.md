@@ -21,17 +21,19 @@ Authoritative specification for Forma's two modeling dialects, semantic selector
 | Primitive | Signature | Notes |
 | --- | --- | --- |
 | `box` | `box(sx, sy, sz, at=, z0=)` | Centered at origin unless `at` or `z0` is given. |
-| `cyl` | `cyl(r, h, segs=32, axis=z, at=, z0=)` | `segs=6` places vertices at `k * 60` degrees. |
-| `cone` | `cone(r0, r1, h)` | Tapered frustum or cone when `r1=0`. |
-| `sphere` | `sphere(r)` | Closed watertight UV/polyhedral sphere. |
-| `torus` | `torus(R, r)` | Major radius `R`, minor tube radius `r`. |
-| `revolve` | `revolve([(r, z), ...], segs=32)` | Lathe profile around Z; auto-closes to `r = 0`. |
-| `arc_tube` | `arc_tube(center=(x, y, z), rx=, rz=, start=-90, end=90, r=0.08)` | Swept tube along an XZ elliptical arc (degrees). |
-| `tube` | `tube([(x, y, z), ...], r=0.08)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. |
+| `cyl` | `cyl(r, h, segs=32, tol=, axis=z, at=, z0=)` | `segs=6` places vertices at `k * 60` degrees. `segs` 3..=4096. |
+| `cone` | `cone(r0, r1, h, segs=32, tol=)` | Tapered frustum or cone when `r1=0`. `segs` 3..=4096. |
+| `sphere` | `sphere(r, segs=32, tol=)` | Closed watertight UV/polyhedral sphere. `segs` 4..=2048. |
+| `torus` | `torus(R, r, segs=32, tol=)` | Major radius `R`, minor tube radius `r`. `segs` 6..=2048. |
+| `revolve` | `revolve([(r, z), ...], segs=32, tol=)` | Lathe profile around Z; auto-closes to `r = 0`. `segs` 6..=4096. |
+| `arc_tube` | `arc_tube(center=(x, y, z), rx=, rz=, start=-90, end=90, r=0.08, segs=16, tol=)` | Swept tube along an XZ elliptical arc (degrees). `segs` 4..=4096. |
+| `tube` | `tube([(x, y, z), ...], r=0.08, segs=12, tol=)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. `segs` 6..=4096. |
 | `extrude2d` | `extrude2d([(x, y), ...], z0, z1, holes=)` | Watertight 2D polygon extrusion with optional inner hole loops. |
-| `pipe` | `pipe(ro, ri, h)` | Hollow cylinder (outer radius `ro`, inner radius `ri`). |
-| `loft` | `loft([(z, [(x, y), ...]), ...])` | Lofted solid between planar cross-sections at heights `z`. |
-| `thread` | `thread(r0, r1, pitch, turns)` | Helical screw thread solid. |
+| `pipe` | `pipe(ro, ri, h, segs=32, tol=)` | Hollow cylinder (outer radius `ro`, inner radius `ri`). `segs` 6..=4096. |
+| `loft` | `loft([(z, [(x, y), ...]), ...], segs=24)` | Lofted solid between planar cross-sections at heights `z`. `segs` 8..=4096. |
+| `thread` | `thread(r0, r1, pitch, turns, segs=28)` | Helical screw thread solid. `segs` 12..=2048. |
+
+**Chord-tolerance tessellation (`tol=<length>`):** `cyl`, `cone`, `pipe`, `sphere`, `torus`, `revolve`, `arc_tube`, and `tube` accept an optional `tol` keyword specifying maximum chord deviation in the script's units (`tol > 0`). When `tol` is given without `segs`, Forma computes `segs = ceil(pi / acos(1 - tol / r))` using the primitive's largest radius `r`, clamped to the primitive's supported range (emitting a warning if clamped). If both `segs` and `tol` are given, `segs` wins and a warning is emitted.
 
 ## Core `Forma-Pipe` operators and queries
 

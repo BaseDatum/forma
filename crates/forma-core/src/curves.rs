@@ -3,6 +3,7 @@
 //! - 2D polygon extrusion with arbitrary inner holes (mutual-visibility bridge + ear-clipping)
 //! - Variable-scale & twist 3D rail sweep (`make_sweep_advanced`)
 
+use crate::limits::{clamp_range, BEZIER_SEGS, NURBS_SEGS, PATH_POINTS_MAX};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::{smallvec, SmallVec};
@@ -15,7 +16,7 @@ pub fn eval_bezier_3d(ctrl: &[Vec3], segs: usize) -> Result<Vec<Vec3>, String> {
     if ctrl.len() > 64 {
         return Err("bezier exceeds 64 control points".into());
     }
-    let segs = segs.clamp(4, 128);
+    let segs = clamp_range(segs, BEZIER_SEGS);
     let mut out = Vec::with_capacity(segs + 1);
     let mut work = Vec::with_capacity(ctrl.len());
     for i in 0..=segs {
@@ -44,7 +45,7 @@ pub fn eval_nurbs_3d(ctrl: &[Vec3], weights: Option<&[f64]>, degree: usize, segs
         return Err("nurbs exceeds 128 control points".into());
     }
     let p = degree.clamp(1, (n - 1).min(5));
-    let segs = segs.clamp(4, 128);
+    let segs = clamp_range(segs, NURBS_SEGS);
 
     // Clamped uniform knot vector of length n + p + 1
     let m = n + p;
@@ -393,8 +394,8 @@ pub fn make_sweep_advanced(
     if path.len() < 2 {
         return Err("sweep requires >= 2 path points".into());
     }
-    if path.len() > 256 {
-        return Err("sweep path exceeds 256 points".into());
+    if path.len() > PATH_POINTS_MAX {
+        return Err(format!("sweep path exceeds {PATH_POINTS_MAX} points"));
     }
     let mut prof = profile_2d.to_vec();
     if poly_area_2d(&prof) < 0.0 {

@@ -8,6 +8,7 @@
 //!   arg   := [ID '='] expr
 
 use forma_core::boolean::BoolOp;
+use forma_core::limits;
 use forma_core::math::Vec3;
 use forma_core::selector::{EdgeSelector, FaceSelector};
 use forma_core::{PolyMesh, Scene};
@@ -288,13 +289,67 @@ fn check_allowed_kwargs(kw: &HashMap<String, Val>, allowed: &[&str], ctx: &str) 
     }
 }
 
-fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requested: usize, lo: usize, hi: usize) {
+fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requested: usize, (lo, hi): (usize, usize)) {
     if requested < lo || requested > hi {
         let clamped = requested.clamp(lo, hi);
         scene.push_warning(format!(
             "{op}: {param}={requested} clamped to {clamped} (supported range {lo}..={hi})"
         ));
     }
+}
+
+struct SegsSpec {
+    op: &'static str,
+    pos_idx: usize,
+    keys: &'static [&'static str],
+    default: usize,
+    range: (usize, usize),
+}
+
+fn resolve_segs(
+    scene: &mut Scene,
+    pos: &[Val],
+    kw: &HashMap<String, Val>,
+    spec: SegsSpec,
+    max_radius: Option<f64>,
+    ctx: &str,
+) -> Result<usize, String> {
+    let segs_val = spec
+        .keys
+        .iter()
+        .find_map(|k| kw.get(*k))
+        .or_else(|| pos.get(spec.pos_idx));
+    let tol_opt = match kw.get("tol") {
+        Some(v) => {
+            let tol = v.as_num(ctx)?;
+            if !tol.is_finite() || tol <= 0.0 {
+                return Err(format!("{ctx}: tol must be finite and > 0 (got {tol})"));
+            }
+            Some(tol)
+        }
+        None => None,
+    };
+
+    let (lo, hi) = spec.range;
+    let requested = match (segs_val, tol_opt) {
+        (Some(sv), Some(tol)) => {
+            let segs = whole_count(sv.as_num(ctx)?, ctx)?;
+            scene.push_warning(format!(
+                "{}: both segs={segs} and tol={tol} given; ignoring tol and using segs={segs}",
+                spec.op
+            ));
+            segs
+        }
+        (Some(sv), None) => whole_count(sv.as_num(ctx)?, ctx)?,
+        (None, Some(tol)) => match max_radius {
+            Some(r) if r.is_finite() && r > 0.0 => limits::segs_for_chord_tol(r, tol),
+            _ => lo,
+        },
+        (None, None) => spec.default,
+    };
+
+    warn_if_clamped(scene, spec.op, "segs", requested, spec.range);
+    Ok(requested.clamp(lo, hi))
 }
 
 /// Most positional arguments each function reads. More than this used to be dropped silently.
@@ -395,15 +450,15 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "units" | "unit" => &["name", "unit"],
         "undo" => &[],
         "box" => &["sx", "x", "w", "width", "sy", "y", "d", "depth", "sz", "z", "h", "height", "rot", "rotate", "at", "center", "z0"],
-        "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
-        "cone" | "frustum" => &["r0", "r_bot", "r_bottom", "r1", "r_top", "h", "height", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
-        "sphere" => &["r", "radius", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
-        "torus" => &["R", "major", "r", "minor", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
-        "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
-        "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
-        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0"],
+        "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "tol", "axis", "rot", "rotate", "at", "center", "z0"],
+        "cone" | "frustum" => &["r0", "r_bot", "r_bottom", "r1", "r_top", "h", "height", "segs", "segments", "tol", "axis", "rot", "rotate", "at", "center", "z0"],
+        "sphere" => &["r", "radius", "segs", "segments", "tol", "rot", "rotate", "at", "center", "z0"],
+        "torus" => &["R", "major", "r", "minor", "segs", "segments", "tol", "rot", "rotate", "at", "center", "z0"],
+        "revolve" => &["profile", "points", "pts", "segs", "segments", "tol", "rot", "rotate", "at", "center", "z0"],
+        "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "tol", "rot", "rotate", "z0"],
+        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "tol", "closed", "rot", "rotate", "at", "center", "z0"],
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
-        "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
+        "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "tol", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "thread" | "helix" => &["r_minor", "r_min", "r_in", "r", "r_major", "r_maj", "r_out", "pitch", "p", "turns", "n", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
@@ -753,7 +808,7 @@ impl<'a> Parser<'a> {
                 let ctrl = kw.get("points").or_else(|| kw.get("pts")).or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing control points"))?.as_vec3_list(&ctx)?;
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(24.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "bezier", "segs", segs, 4, 128);
+                warn_if_clamped(self.scene, "bezier", "segs", segs, limits::BEZIER_SEGS);
                 let pts = forma_core::curves::eval_bezier_3d(&ctrl, segs).map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::List(pts.into_iter().map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect()));
             }
@@ -762,7 +817,7 @@ impl<'a> Parser<'a> {
                     .ok_or(format!("{ctx}: missing control points"))?.as_vec3_list(&ctx)?;
                 let degree = whole_count(get_num_any(1, &["degree", "deg"], Some(3.0))?, &ctx)?;
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "nurbs", "segs", segs, 4, 128);
+                warn_if_clamped(self.scene, "nurbs", "segs", segs, limits::NURBS_SEGS);
                 let weights: Option<Vec<f64>> = kw.get("weights").map(|v| match v {
                     Val::List(items) => items.iter().map(|it| it.as_num(&ctx)).collect::<Result<Vec<_>, _>>(),
                     _ => Err(format!("{ctx}: weights must be list of numbers")),
@@ -845,8 +900,20 @@ impl<'a> Parser<'a> {
                 if !r.is_finite() || !h.is_finite() || r <= 1e-9 || h <= 1e-9 {
                     return Err(format!("{ctx}: cyl requires positive radius and height (r={r}, h={h})"));
                 }
-                let segs = whole_count(get_num_any(2, &["segs", "segments", "sides"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "cyl", "segs", segs, 3, 128);
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "cyl",
+                        pos_idx: 2,
+                        keys: &["segs", "segments", "sides"],
+                        default: 32,
+                        range: limits::CYL_SEGS,
+                    },
+                    Some(r),
+                    &ctx,
+                )?;
                 let mut m = forma_core::primitives::make_cylinder(r, h, segs, op_id);
                 let axis = kw
                     .get("axis")
@@ -867,8 +934,20 @@ impl<'a> Parser<'a> {
                 if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.max(r1) <= 1e-9 {
                     return Err(format!("{ctx}: cone requires positive height and at least one positive radius (r0={r0}, r1={r1}, h={h})"));
                 }
-                let segs = whole_count(get_num_any(3, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "cone", "segs", segs, 3, 128);
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "cone",
+                        pos_idx: 3,
+                        keys: &["segs", "segments"],
+                        default: 32,
+                        range: limits::CONE_SEGS,
+                    },
+                    Some(r0.max(r1)),
+                    &ctx,
+                )?;
                 let mut m = forma_core::primitives::make_cone(r0, r1, h, segs, op_id);
                 if let Some(ax) = kw.get("axis").and_then(|v| v.as_str(&ctx).ok()) {
                     match ax.to_lowercase().as_str() {
@@ -884,9 +963,21 @@ impl<'a> Parser<'a> {
                 if !r.is_finite() || r <= 1e-9 {
                     return Err(format!("{ctx}: sphere requires positive radius (r={r})"));
                 }
-                let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "sphere", "segs", segs, 4, 96);
-                forma_core::primitives::make_sphere(r, segs, (segs / 2).max(12), op_id)
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "sphere",
+                        pos_idx: 1,
+                        keys: &["segs", "segments"],
+                        default: 32,
+                        range: limits::SPHERE_U_SEGS,
+                    },
+                    Some(r),
+                    &ctx,
+                )?;
+                forma_core::primitives::make_sphere(r, segs, segs.div_ceil(2).max(12), op_id)
             }
             "torus" => {
                 let maj = get_num_any(0, &["R", "major"], None)?;
@@ -894,9 +985,21 @@ impl<'a> Parser<'a> {
                 if !maj.is_finite() || !min.is_finite() || maj <= 1e-9 || min <= 1e-9 {
                     return Err(format!("{ctx}: torus requires positive major and minor radii (R={maj}, r={min})"));
                 }
-                let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "torus", "segs", segs, 6, 96);
-                forma_core::primitives::make_torus(maj, min, segs, (segs / 2).max(12), op_id)
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "torus",
+                        pos_idx: 2,
+                        keys: &["segs", "segments"],
+                        default: 32,
+                        range: limits::TORUS_MAJOR_SEGS,
+                    },
+                    Some(maj + min),
+                    &ctx,
+                )?;
+                forma_core::primitives::make_torus(maj, min, segs, segs.div_ceil(2).max(12), op_id)
             }
             "revolve" => {
                 let prof_val = kw
@@ -906,8 +1009,25 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing profile list"))?;
                 let prof = prof_val.as_vec2_list(&ctx)?;
-                let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "revolve", "segs", segs, 6, 128);
+                let max_r = prof
+                    .iter()
+                    .filter(|&&(r, _)| r.is_finite() && r > 0.0)
+                    .map(|&(r, _)| r)
+                    .fold(0.0_f64, f64::max);
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "revolve",
+                        pos_idx: 1,
+                        keys: &["segs", "segments"],
+                        default: 32,
+                        range: limits::REVOLVE_SEGS,
+                    },
+                    (max_r > 0.0).then_some(max_r),
+                    &ctx,
+                )?;
                 forma_core::primitives::make_revolve(&prof, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
             "arc_tube" => {
@@ -921,8 +1041,21 @@ impl<'a> Parser<'a> {
                 let start = get_num_any(3, &["start", "start_deg", "a0"], Some(-90.0))?;
                 let end = get_num_any(4, &["end", "end_deg", "a1"], Some(90.0))?;
                 let r = get_num_any(5, &["r", "tube_r", "radius"], Some(0.08))?;
-                let segs = whole_count(get_num_any(6, &["segs", "segments", "arc_segs"], Some(16.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "arc_tube", "segs", segs, 4, 128);
+                let max_r = rx.abs().max(rz.abs()).max(r.abs());
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "arc_tube",
+                        pos_idx: 6,
+                        keys: &["segs", "segments", "arc_segs"],
+                        default: 16,
+                        range: limits::ARC_TUBE_SEGS,
+                    },
+                    (max_r.is_finite() && max_r > 0.0).then_some(max_r),
+                    &ctx,
+                )?;
                 forma_core::primitives::make_arc_tube(center, rx, rz, start, end, r, segs, 12, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
@@ -934,8 +1067,20 @@ impl<'a> Parser<'a> {
                     .ok_or(format!("{ctx}: missing points"))?
                     .as_vec3_list(&ctx)?;
                 let r = get_num_any(1, &["r", "radius"], Some(0.08))?;
-                let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "tube",
+                        pos_idx: 2,
+                        keys: &["segs", "segments"],
+                        default: 12,
+                        range: limits::TUBE_RING_SEGS,
+                    },
+                    (r.is_finite() && r > 0.0).then_some(r),
+                    &ctx,
+                )?;
                 let closed = kw.get("closed").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
                 forma_core::primitives::make_tube(&pts, r, segs, closed, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
@@ -968,8 +1113,21 @@ impl<'a> Parser<'a> {
                 let r_out = get_num_any(0, &["r_out", "ro", "outer", "r"], None)?;
                 let r_in = get_num_any(1, &["r_in", "ri", "inner"], None)?;
                 let h = get_num_any(2, &["h", "height", "len", "length"], None)?;
-                let segs = whole_count(get_num_any(3, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "pipe", "segs", segs, 6, 128);
+                let max_r = r_out.max(r_in);
+                let segs = resolve_segs(
+                    self.scene,
+                    &pos,
+                    &kw,
+                    SegsSpec {
+                        op: "pipe",
+                        pos_idx: 3,
+                        keys: &["segs", "segments"],
+                        default: 32,
+                        range: limits::PIPE_SEGS,
+                    },
+                    (max_r.is_finite() && max_r > 0.0).then_some(max_r),
+                    &ctx,
+                )?;
                 let mut m = forma_core::primitives::make_pipe(r_out, r_in, h, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 let axis = kw
@@ -1007,7 +1165,7 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: sections must be a list"));
                 }
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(24.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "loft", "segs", segs, 8, 128);
+                warn_if_clamped(self.scene, "loft", "segs", segs, limits::LOFT_SEGS);
                 forma_core::primitives::make_loft(&sections, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
             "thread" | "helix" => {
@@ -1016,7 +1174,7 @@ impl<'a> Parser<'a> {
                 let pitch = get_num_any(2, &["pitch", "p"], Some(r_min * 0.3))?;
                 let turns = get_num_any(3, &["turns", "n"], Some(4.0))?;
                 let segs = whole_count(get_num_any(4, &["segs", "segments"], Some(28.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "thread", "segs", segs, 12, 96);
+                warn_if_clamped(self.scene, "thread", "segs", segs, limits::THREAD_SEGS);
                 forma_core::primitives::make_thread(r_min, r_maj, pitch, turns, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }

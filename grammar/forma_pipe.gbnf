@@ -49,7 +49,7 @@ selector-kw ::= "vertical" | "horizontal" | "top_rim" | "bottom_rim" | "outer_ri
               | "top" | "bottom" | "front" | "back" | "left" | "right" | "sides" | "side"
               | "min" | "center" | "mid" | "max" | "x" | "y" | "z" | "pi"
 
-kw-name    ::= "sx" | "sy" | "sz" | "r" | "h" | "r0" | "r1" | "R" | "segs" | "segments"
+kw-name    ::= "sx" | "sy" | "sz" | "r" | "h" | "r0" | "r1" | "R" | "segs" | "segments" | "tol"
              | "axis" | "at" | "center" | "z0" | "z1" | "rot" | "rotate" | "rx" | "rz"
              | "start" | "end" | "start_deg" | "end_deg" | "profile" | "points" | "pts" | "closed"
              | "edges" | "faces" | "w" | "width" | "t" | "thickness" | "wall" | "open_top"

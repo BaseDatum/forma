@@ -16,6 +16,7 @@ pub mod deform;
 pub mod export;
 pub mod import;
 pub mod invariants;
+pub mod limits;
 pub mod math;
 pub mod mesh;
 pub mod ops;
