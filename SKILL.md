@@ -81,20 +81,22 @@ Minimize round-trips and output tokens by treating `Forma-Pipe` as a parametric 
 | Primitive | Notes |
 |---|---|
 | `box(sx, sy, sz, at=, z0=)` | Axis-aligned box |
-| `cyl(r, h, segs=32, axis=x\|y\|z, at=, z0=)` | Cylinder (`axis=x`, `y`, or `z` unquoted, default `z`; `segs=6` gives hex vertices at `k*60°`) |
-| `cone(r0, r1, h)` | Frustum / cone |
-| `sphere(r)` | UV sphere |
-| `torus(R, r)` | Major radius `R`, tube radius `r` |
-| `pipe(ro, ri, h)` | Hollow cylindrical tube |
+| `cyl(r, h, segs=32, tol=, axis=x\|y\|z, at=, z0=)` | Cylinder (`axis=x`, `y`, or `z` unquoted, default `z`; `segs=6` gives hex vertices at `k*60°`; `segs` 3..4096) |
+| `cone(r0, r1, h, segs=32, tol=)` | Frustum / cone (`segs` 3..4096) |
+| `sphere(r, segs=32, tol=)` | UV sphere (`segs` 4..2048) |
+| `torus(R, r, segs=32, tol=)` | Major radius `R`, tube radius `r` (`segs` 6..2048) |
+| `pipe(ro, ri, h, segs=32, tol=)` | Hollow cylindrical tube (`segs` 6..4096) |
 | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear (tooth 0 on `+X`; mesh pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if `z2` is odd) |
 | `extrude2d([(x,y), ...], z0, z1, holes=)` | Extrude closed 2D polygon with optional inner holes |
-| `revolve([(r,z), ...], segs=32)` | Lathe profile around Z (auto-closes at `r=0`) |
-| `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..128; warns if clamped) |
-| `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
-| `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
-| `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
+| `revolve([(r,z), ...], segs=32, tol=)` | Lathe profile around Z (auto-closes at `r=0`; `segs` 6..4096) |
+| `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..4096; warns if clamped) |
+| `thread(r0, r1, pitch, turns, segs=28)` | Watertight helical screw thread (`segs` 12..2048) |
+| `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08, segs=16, tol=)` | Curved handle / arc sweep (`segs` 4..4096) |
+| `tube([(x,y,z), ...], r=0.08, segs=12, tol=)` | Polyline pipe sweep (`segs` 6..4096) |
 | `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text |
 | `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `forma-server`) |
+
+- **Chord tolerance (`tol=<length>`):** Optional max chord deviation in script units on `cyl`, `cone`, `pipe`, `sphere`, `torus`, `revolve`, `arc_tube`, and `tube` (`tol > 0`). Computes `segs = ceil(pi / acos(1 - tol / r))` from the primitive's largest radius `r`, clamped to its supported range. If both `segs` and `tol` are supplied, `segs` wins with a warning.
 
 ### Operations & Selectors
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.

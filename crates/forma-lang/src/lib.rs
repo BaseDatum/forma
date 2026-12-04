@@ -79,11 +79,11 @@ pub fn is_invariant_violation_err(err: &str) -> bool {
 /// Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp / XGrammar / vLLM).
 pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/forma_pipe.gbnf");
 
-/// Concise reference for Forma-Pipe (~485 o200k tokens).
+/// Concise reference for Forma-Pipe (~495 o200k tokens).
 /// Keeps core MCP tool schemas strictly under 800 tokens; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"Forma-Pipe (Z-up, watertight, default m; scalars persist):
 name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n)]; math +-*/ sqrt sin cos tan asin acos atan atan2 abs pi; last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
-Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
+Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz); round prims accept segs= or chord error tol=):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h) sphere(r) torus(R,r) pipe(ro,ri,h)
 revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
@@ -194,12 +194,12 @@ mod tests {
         let obs = eval_script(
             &mut s,
             Dialect::Pipe,
-            "p = loft([(0, [(-1,-1),(1,-1),(1,1),(-1,1)]), (2, [(-0.5,-0.5),(0.5,-0.5),(0.5,0.5),(-0.5,0.5)])], segs=200)",
+            "p = loft([(0, [(-1,-1),(1,-1),(1,1),(-1,1)]), (2, [(-0.5,-0.5),(0.5,-0.5),(0.5,0.5),(-0.5,0.5)])], segs=5000)",
         )
         .unwrap();
         assert!(obs.ok);
         assert!(
-            obs.warnings.iter().any(|w| w.contains("loft: segs=200 clamped to 128")),
+            obs.warnings.iter().any(|w| w.contains("loft: segs=5000 clamped to 4096")),
             "expected clamp warning, got {:?}",
             obs.warnings
         );
@@ -315,5 +315,156 @@ mod tests {
 
         let e_load = eval_script(&mut s, Dialect::Pipe, "a = load()").unwrap_err();
         assert!(e_load.contains("(usage: load(\"path.glb|obj|stl\", yup=))"), "{e_load}");
+    }
+
+    #[test]
+    fn test_high_segs_honoured_and_clamped() {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+
+        // cyl segs=512 is honoured without clamping
+        let obs = eval_script(&mut s, Dialect::Pipe, "c = cyl(1, 1, segs=512)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert!(obs.warnings.is_empty(), "unexpected warnings: {:?}", obs.warnings);
+        let c = s.get_part("c").unwrap();
+        assert_eq!(c.faces.len(), 512 + 2);
+        assert_eq!(c.verts.len(), 512 * 2);
+
+        // sphere segs=300 is honoured without clamping (u=300, v=150)
+        let obs = eval_script(&mut s, Dialect::Pipe, "sp = sphere(1, segs=300)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert!(obs.warnings.is_empty(), "unexpected warnings: {:?}", obs.warnings);
+        let sp = s.get_part("sp").unwrap();
+        assert_eq!(sp.faces.len(), 300 * 150);
+        assert_eq!(sp.verts.len(), 2 + 300 * 149);
+
+        // segs=99999 clamps with warning naming 4096
+        let obs = eval_script(&mut s, Dialect::Pipe, "hi = cyl(1, 1, segs=99999)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert!(
+            obs.warnings.iter().any(|w| w.contains("cyl: segs=99999 clamped to 4096")),
+            "expected clamp warning naming 4096, got {:?}",
+            obs.warnings
+        );
+        let hi = s.get_part("hi").unwrap();
+        assert_eq!(hi.faces.len(), 4096 + 2);
+        assert_eq!(hi.verts.len(), 4096 * 2);
+
+        // arc_tube with segs > 256 works cleanly under PATH_POINTS_MAX
+        let obs = eval_script(
+            &mut s,
+            Dialect::Pipe,
+            "a = arc_tube(center=(0,0,0), rx=2, rz=2, start=0, end=180, r=0.1, segs=300)",
+        )
+        .unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert!(obs.warnings.is_empty(), "unexpected warnings: {:?}", obs.warnings);
+        let a = s.get_part("a").unwrap();
+        assert_eq!(a.faces.len(), 300 * 12 + 2);
+    }
+
+    #[test]
+    fn test_chord_tolerance_tol_keyword() {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+
+        // cyl(1, 1, tol=0.0001) -> ceil(pi / acos(1 - 0.0001)) = 223
+        let expected_cyl = (std::f64::consts::PI / (1.0_f64 - 0.0001).acos()).ceil() as usize;
+        assert_eq!(expected_cyl, 223);
+        let obs = eval_script(&mut s, Dialect::Pipe, "c = cyl(1, 1, tol=0.0001)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert!(obs.warnings.is_empty(), "unexpected warnings: {:?}", obs.warnings);
+        let c = s.get_part("c").unwrap();
+        assert_eq!(c.faces.len(), expected_cyl + 2);
+        assert_eq!(c.verts.len(), expected_cyl * 2);
+
+        // tol <= 0 errors
+        let err_zero = eval_script(&mut s, Dialect::Pipe, "c = cyl(1, 1, tol=0)").unwrap_err();
+        assert!(err_zero.contains("tol"), "err={err_zero}");
+        let err_neg = eval_script(&mut s, Dialect::Pipe, "c = cyl(1, 1, tol=-0.01)").unwrap_err();
+        assert!(err_neg.contains("tol"), "err={err_neg}");
+        let err_sphere = eval_script(&mut s, Dialect::Pipe, "sp = sphere(1, tol=0)").unwrap_err();
+        assert!(err_sphere.contains("tol"), "err={err_sphere}");
+        let err_both_bad = eval_script(&mut s, Dialect::Pipe, "c = cyl(1, 1, segs=32, tol=-1)").unwrap_err();
+        assert!(err_both_bad.contains("tol"), "err={err_both_bad}");
+
+        // Both segs and tol -> segs wins and emits a warning
+        let obs = eval_script(&mut s, Dialect::Pipe, "c2 = cyl(1, 1, segs=64, tol=0.0001)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert!(
+            obs.warnings.iter().any(|w| w.contains("both segs=64 and tol=0.0001")),
+            "expected precedence warning, got {:?}",
+            obs.warnings
+        );
+        assert_eq!(s.get_part("c2").unwrap().faces.len(), 64 + 2);
+
+        // Tiny tol clamps to max and emits warning naming 4096
+        let obs = eval_script(&mut s, Dialect::Pipe, "c3 = cyl(1, 1, tol=1e-10)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert!(
+            obs.warnings.iter().any(|w| w.contains("clamped to 4096")),
+            "expected clamp warning, got {:?}",
+            obs.warnings
+        );
+        assert_eq!(s.get_part("c3").unwrap().faces.len(), 4096 + 2);
+
+        // Remaining primitives with tol=
+        let n_r2_t1e3 = forma_core::limits::segs_for_chord_tol(2.0, 0.001);
+        let obs = eval_script(&mut s, Dialect::Pipe, "k = cone(2, 0.5, 1, tol=0.001)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert_eq!(s.get_part("k").unwrap().faces.len(), n_r2_t1e3 + 2);
+
+        let obs = eval_script(&mut s, Dialect::Pipe, "pp = pipe(2, 1, 1, tol=0.001)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert_eq!(s.get_part("pp").unwrap().faces.len(), n_r2_t1e3 * 4);
+
+        let n_sp = forma_core::limits::segs_for_chord_tol(1.0, 0.005);
+        let obs = eval_script(&mut s, Dialect::Pipe, "sp2 = sphere(1, tol=0.005)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert_eq!(s.get_part("sp2").unwrap().faces.len(), n_sp * n_sp.div_ceil(2).max(12));
+
+        let n_tor = forma_core::limits::segs_for_chord_tol(1.2, 0.005);
+        let obs = eval_script(&mut s, Dialect::Pipe, "t = torus(1, 0.2, tol=0.005)").unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert_eq!(s.get_part("t").unwrap().faces.len(), n_tor * n_tor.div_ceil(2).max(12));
+
+        let obs = eval_script(
+            &mut s,
+            Dialect::Pipe,
+            "rv = revolve([(0,0), (2,0), (2,1), (0,1)], tol=0.001)",
+        )
+        .unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert_eq!(s.get_part("rv").unwrap().faces.len(), n_r2_t1e3 * 3);
+
+        let n_arc = forma_core::limits::segs_for_chord_tol(2.0, 0.005);
+        let obs = eval_script(
+            &mut s,
+            Dialect::Pipe,
+            "at = arc_tube(center=(0,0,0), rx=2, rz=1, start=0, end=90, r=0.1, tol=0.005)",
+        )
+        .unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert_eq!(s.get_part("at").unwrap().faces.len(), n_arc * 12 + 2);
+
+        let n_tube = forma_core::limits::segs_for_chord_tol(0.5, 0.005);
+        let obs = eval_script(
+            &mut s,
+            Dialect::Pipe,
+            "tb = tube([(0,0,0), (0,0,1)], r=0.5, tol=0.005)",
+        )
+        .unwrap();
+        assert!(obs.ok, "{}", obs.text);
+        assert_eq!(s.get_part("tb").unwrap().faces.len(), n_tube + 2);
+    }
+
+    #[test]
+    fn test_over_budget_part_names_part_faces_and_limit() {
+        let mut s = Scene::new();
+        s.max_faces_per_part = 50_000;
+        let err = eval_script(&mut s, Dialect::Pipe, "big_ball = sphere(1, segs=400)").unwrap_err();
+        assert!(err.contains("big_ball"), "err={err}");
+        assert!(err.contains("80000"), "err={err}");
+        assert!(err.contains("50000"), "err={err}");
     }
 }

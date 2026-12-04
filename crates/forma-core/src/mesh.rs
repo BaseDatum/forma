@@ -528,18 +528,134 @@ impl PolyMesh {
             return out;
         }
 
-        // General ear-clipping projected onto face normal plane
+        // Project face onto its normal plane, aligning u_axis with the face's widest world axis
         let normal = self.face_normal(fi);
         if normal.len_sq() < 1e-18 {
             return out;
         }
-        let u_axis = if normal.x.abs() < 0.9 {
-            normal.cross(Vec3::X).normalized()
+        let n_unit = normal.normalized();
+        let mut pmin = self.verts[fv[0]];
+        let mut pmax = pmin;
+        for &vi in &fv[1..] {
+            let p = self.verts[vi];
+            pmin = Vec3::new(pmin.x.min(p.x), pmin.y.min(p.y), pmin.z.min(p.z));
+            pmax = Vec3::new(pmax.x.max(p.x), pmax.y.max(p.y), pmax.z.max(p.z));
+        }
+        let span = pmax - pmin;
+        let best_world = if span.x >= span.y && span.x >= span.z {
+            Vec3::X
+        } else if span.y >= span.z {
+            Vec3::Y
         } else {
-            normal.cross(Vec3::Y).normalized()
+            Vec3::Z
         };
-        let v_axis = normal.cross(u_axis).normalized();
+        let s_proj = best_world - n_unit * best_world.dot(n_unit);
+        let u_axis = if s_proj.len_sq() > 1e-12 {
+            s_proj.normalized()
+        } else if n_unit.x.abs() < 0.9 {
+            n_unit.cross(Vec3::X).normalized()
+        } else {
+            n_unit.cross(Vec3::Y).normalized()
+        };
+        let v_axis = n_unit.cross(u_axis).normalized();
         let origin = self.verts[fv[0]];
+
+        let pts_2d: Vec<(f64, f64)> = fv
+            .iter()
+            .map(|&vi| {
+                let d = self.verts[vi] - origin;
+                (d.dot(u_axis), d.dot(v_axis))
+            })
+            .collect();
+
+        // Fast O(N) monotone-strip triangulation for simple convex n-gons.
+        // Sweeping along the widest world axis keeps every triangle's AABB narrow so
+        // BVH-accelerated self-intersection checks stay O(N) even at 4096-gon caps.
+        let mut u_min = f64::INFINITY;
+        let mut u_max = f64::NEG_INFINITY;
+        let mut v_min = f64::INFINITY;
+        let mut v_max = f64::NEG_INFINITY;
+        for &(u, v) in &pts_2d {
+            u_min = u_min.min(u);
+            u_max = u_max.max(u);
+            v_min = v_min.min(v);
+            v_max = v_max.max(v);
+        }
+        let scale = (u_max - u_min).max(v_max - v_min);
+        if scale.is_finite() && scale > 1e-12 {
+            let min_edge_sq = (1e-12 * scale) * (1e-12 * scale);
+            let mut is_convex = true;
+            let mut strict_corners = 0usize;
+            let mut turn_sum = 0.0f64;
+            for i in 0..n {
+                let p_prev = pts_2d[(i + n - 1) % n];
+                let p_curr = pts_2d[i];
+                let p_next = pts_2d[(i + 1) % n];
+                let e_prev = (p_curr.0 - p_prev.0, p_curr.1 - p_prev.1);
+                let e_curr = (p_next.0 - p_curr.0, p_next.1 - p_curr.1);
+                let len_prev_sq = e_prev.0 * e_prev.0 + e_prev.1 * e_prev.1;
+                let len_curr_sq = e_curr.0 * e_curr.0 + e_curr.1 * e_curr.1;
+                if len_prev_sq <= min_edge_sq || len_curr_sq <= min_edge_sq {
+                    is_convex = false;
+                    break;
+                }
+                let e_scale = (len_prev_sq * len_curr_sq).sqrt();
+                let cross = e_prev.0 * e_curr.1 - e_prev.1 * e_curr.0;
+                let dot = e_prev.0 * e_curr.0 + e_prev.1 * e_curr.1;
+                if cross < -1e-7 * e_scale || (cross.abs() <= 1e-7 * e_scale && dot <= 0.0) {
+                    is_convex = false;
+                    break;
+                }
+                if cross > 1e-7 * e_scale {
+                    strict_corners += 1;
+                }
+                turn_sum += cross.atan2(dot);
+            }
+            if is_convex
+                && strict_corners >= 3
+                && turn_sum > 1.5 * std::f64::consts::PI
+                && turn_sum < 2.5 * std::f64::consts::PI
+            {
+                let eps = 1e-9 * scale;
+                let mut start = 0usize;
+                let mut best_v = f64::INFINITY;
+                for (i, &(u, v)) in pts_2d.iter().enumerate() {
+                    if u <= u_min + eps && v < best_v {
+                        best_v = v;
+                        start = i;
+                    }
+                }
+                let mut lo = (start + 1) % n;
+                let mut hi = (start + n - 1) % n;
+                out.reserve(n - 2);
+                out.push([fv[start], fv[lo], fv[hi]]);
+                while (lo + 1) % n != hi {
+                    let lo_next = (lo + 1) % n;
+                    let hi_prev = (hi + n - 1) % n;
+                    if lo_next == hi_prev {
+                        out.push([fv[lo], fv[lo_next], fv[hi]]);
+                        break;
+                    }
+                    let u_lo_next = pts_2d[lo_next].0;
+                    let u_hi_prev = pts_2d[hi_prev].0;
+                    let advance_lo = if u_lo_next + eps < u_hi_prev {
+                        true
+                    } else if u_hi_prev + eps < u_lo_next {
+                        false
+                    } else {
+                        pts_2d[lo].0 >= pts_2d[hi].0
+                    };
+                    if advance_lo {
+                        out.push([fv[lo], fv[lo_next], fv[hi]]);
+                        lo = lo_next;
+                    } else {
+                        out.push([fv[lo], fv[hi_prev], fv[hi]]);
+                        hi = hi_prev;
+                    }
+                }
+                return out;
+            }
+        }
 
         let proj = |vi: usize| -> (f64, f64) {
             let d = self.verts[vi] - origin;

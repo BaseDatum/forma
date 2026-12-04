@@ -978,8 +978,8 @@ pub fn deform_curve(
     if path.len() < 2 {
         return Err("deform_curve requires at least 2 path points".into());
     }
-    if path.len() > 256 {
-        return Err("deform_curve exceeds 256 path points".into());
+    if path.len() > crate::limits::PATH_POINTS_MAX {
+        return Err(format!("deform_curve exceeds {} path points", crate::limits::PATH_POINTS_MAX));
     }
     let mut out = subdivide_for_deform(mesh, axis, path.len().clamp(8, 24), op_id);
     let bb = out.aabb();
