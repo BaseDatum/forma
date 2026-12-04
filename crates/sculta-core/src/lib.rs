@@ -24,6 +24,7 @@ pub mod fs_roots;
 pub mod import;
 pub mod instancing;
 pub mod invariants;
+pub mod limits;
 pub mod math;
 pub mod mesh;
 pub mod ops;

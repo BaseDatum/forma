@@ -2,6 +2,10 @@
 //! All primitives follow Z-up right-handed coordinates with exact outward winding.
 
 use crate::analytic::{AnalyticSurface, SurfaceRef, MIN_ANALYTIC_CURVED_SEGS};
+use crate::limits::{
+    clamp_range, ARC_TUBE_SEGS, CONE_SEGS, LOFT_SEGS, PATH_POINTS_MAX, PIPE_SEGS, REVOLVE_SEGS,
+    SPHERE_U_SEGS, SPHERE_V_SEGS, THREAD_SEGS, TORUS_MAJOR_SEGS, TORUS_MINOR_SEGS, TUBE_RING_SEGS,
+};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::smallvec;
@@ -56,7 +60,7 @@ pub fn make_cylinder(radius: f64, height: f64, segs: usize, op_id: u32) -> PolyM
 
 /// Cone or frustum aligned with Z, centered at origin (z in [-h/2, +h/2]).
 pub fn make_cone(r_bot: f64, r_top: f64, height: f64, segs: usize, op_id: u32) -> PolyMesh {
-    let segs = segs.clamp(3, 128);
+    let segs = clamp_range(segs, CONE_SEGS);
     let hz = height * 0.5;
     let mut m = PolyMesh::new();
 
@@ -212,8 +216,8 @@ pub fn make_sphere(radius: f64, u_segs: usize, v_segs: usize, op_id: u32) -> Pol
     if !radius.is_finite() || radius <= 1e-9 {
         return PolyMesh::new();
     }
-    let u_segs = u_segs.clamp(4, 96);
-    let v_segs = v_segs.clamp(3, 48);
+    let u_segs = clamp_range(u_segs, SPHERE_U_SEGS);
+    let v_segs = clamp_range(v_segs, SPHERE_V_SEGS);
     let mut m = PolyMesh::new();
     let south = m.add_vert(Vec3::new(0.0, 0.0, -radius));
     let north = m.add_vert(Vec3::new(0.0, 0.0, radius));
@@ -385,8 +389,8 @@ pub fn make_torus(major_r: f64, minor_r: f64, major_segs: usize, minor_segs: usi
     if validate_torus_radii(major_r, minor_r).is_err() {
         return PolyMesh::new();
     }
-    let major_segs = major_segs.clamp(3, 96);
-    let minor_segs = minor_segs.clamp(3, 48);
+    let major_segs = clamp_range(major_segs, TORUS_MAJOR_SEGS);
+    let minor_segs = clamp_range(minor_segs, TORUS_MINOR_SEGS);
     let mut m = PolyMesh::new();
     let mut rings = Vec::with_capacity(major_segs);
     for i in 0..major_segs {
@@ -486,7 +490,7 @@ pub fn make_revolve_with_warning(
             "revolve: profile point {i} ({r}, {z}) has a negative radius; radii must be >= 0 (the profile is (r, z) on one side of the axis)"
         ));
     }
-    let segs = segs.clamp(3, 128);
+    let segs = clamp_range(segs, REVOLVE_SEGS);
     // Clean consecutive duplicates and build explicit list starting/ending at r=0 if needed
     let mut pts: Vec<(f64, f64)> = Vec::new();
     for &(r, z) in profile {
@@ -618,8 +622,8 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
     if points.len() < 2 {
         return Err("tube requires at least 2 path points".into());
     }
-    if points.len() > 256 {
-        return Err("tube path exceeds maximum of 256 points".into());
+    if points.len() > PATH_POINTS_MAX {
+        return Err(format!("tube path exceeds maximum of {PATH_POINTS_MAX} points"));
     }
     if let Some(bad) = points.iter().position(|p| !p.is_finite()) {
         return Err(format!("tube: path point {bad} is not finite"));
@@ -645,7 +649,7 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
         ));
     }
     let points: &[Vec3] = &cleaned;
-    let ring_segs = ring_segs.clamp(6, 64);
+    let ring_segs = clamp_range(ring_segs, TUBE_RING_SEGS);
     let n = points.len();
     let circle: Vec<(f64, f64)> = (0..ring_segs)
         .map(|j| {
@@ -741,8 +745,8 @@ pub fn make_arc_tube(
     if !(end_deg - start_deg).is_finite() || (end_deg - start_deg).abs() <= 1e-6 {
         return Err("arc_tube requires non-zero angular span".into());
     }
-    let arc_segs = arc_segs.clamp(4, 128);
-    let ring_segs = ring_segs.clamp(6, 64);
+    let arc_segs = clamp_range(arc_segs, ARC_TUBE_SEGS);
+    let ring_segs = clamp_range(ring_segs, TUBE_RING_SEGS);
 
     // Exact circular arc in XZ plane -> build directly on the true torus surface so vertices sit
     // on `TOROIDAL_SURFACE(center, +Y, rx, tube_r)` with exact circular planar end caps.
@@ -802,7 +806,6 @@ pub fn make_arc_tube(
         }
         return Ok(m);
     }
-
     let mut pts = Vec::with_capacity(arc_segs + 1);
     for i in 0..=arc_segs {
         let t = (start_deg + (end_deg - start_deg) * (i as f64) / (arc_segs as f64)).to_radians();
@@ -872,7 +875,7 @@ pub fn make_pipe(r_out: f64, r_in: f64, height: f64, segs: usize, op_id: u32) ->
     if height <= 1e-6 {
         return Err("pipe height must be positive".into());
     }
-    let segs = segs.clamp(3, 128);
+    let segs = clamp_range(segs, PIPE_SEGS);
     let hz = height * 0.5;
     let mut m = PolyMesh::new();
     let mut ob = Vec::with_capacity(segs);
@@ -1124,7 +1127,7 @@ pub fn make_loft_ext(
     let segs = if all_same_k {
         k0
     } else {
-        segs.clamp(8, 128)
+        clamp_range(segs, LOFT_SEGS)
     };
 
     let mut rings_2d: Vec<(f64, Vec<(f64, f64)>)> = Vec::with_capacity(ordered.len());
@@ -1411,7 +1414,7 @@ pub fn make_sheet(
 
 /// Rings per pitch that `make_thread` keeps for the trapezoid profile.
 pub const THREAD_RINGS_PER_PITCH: usize = 8;
-/// Upper bound on thread rings (256 turns at full resolution; 2048 x 96 segs < 200k verts).
+/// Upper bound on thread rings (256 turns at full resolution).
 pub const THREAD_MAX_RINGS: usize = 2048;
 
 /// Number of z rings `make_thread` uses: 8 per pitch, at least 8, at most `THREAD_MAX_RINGS`.
@@ -1442,7 +1445,7 @@ pub fn make_thread(
     if !(pitch * turns).is_finite() || pitch * turns > 1e9 || r_major > 1e9 {
         return Err("thread dimensions exceed finite geometric bounds".into());
     }
-    let segs = segs_per_turn.clamp(12, 96);
+    let segs = clamp_range(segs_per_turn, THREAD_SEGS);
     let height = pitch * turns;
     // Keep 8 rings per pitch for any length (the old cap of 128 rings aliased the helix past 16 turns).
     let n_rings = thread_ring_count(turns);

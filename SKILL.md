@@ -85,22 +85,24 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
 | Primitive | Notes |
 |---|---|
 | `box(sx, sy, sz, at=, z0=)` | Axis-aligned box |
-| `cyl(r, h, segs=32, axis=x\|y\|z, at=, z0=)` | Cylinder (`axis=x`, `y`, or `z` unquoted, default `z`; `segs=6` gives hex vertices at `k*60°`) |
-| `cone(r0, r1, h)` | Frustum / cone |
-| `sphere(r, segs=32, rings=)` | UV sphere (`rings` = latitude bands, default `max(segs/2, 12)`; set both low for a faceted ball) |
+| `cyl(r, h, segs=32, tol=, axis=x\|y\|z, at=, z0=)` | Cylinder (`axis=x`, `y`, or `z` unquoted, default `z`; `segs=6` gives hex vertices at `k*60°`; `segs` 3..4096) |
+| `cone(r0, r1, h, segs=32, tol=)` | Frustum / cone (`segs` 3..4096) |
+| `sphere(r, segs=32, rings=, tol=)` | UV sphere (`segs` 4..2048; `rings` = latitude bands 3..1024, default `max(segs/2, 12)`; set both low for a faceted ball) |
 | `icosphere(r, subdiv=1)` | Icosphere: near-equal triangles with no poles, `20 * 4^subdiv` faces (subdiv 0..5; the shape Blender calls Ico Sphere) |
-| `torus(R, r, segs=32, rings=)` | Major radius `R` and tube radius `r` must satisfy `0 < r < R`. Use `segs` around the ring and `rings` around the tube (default `max(segs/2, 12)`). Try `segs=6, rings=4` for a low-poly ring. |
-| `pipe(ro, ri, h)` | Hollow cylindrical tube (`segs=32`, 3..128) |
+| `torus(R, r, segs=32, rings=, tol=)` | Major radius `R` and tube radius `r` must satisfy `0 < r < R`. Use `segs` around the ring (3..2048) and `rings` around the tube (3..1024, default `max(segs/2, 12)`). Try `segs=6, rings=4` for a low-poly ring. |
+| `pipe(ro, ri, h, segs=32, tol=)` | Hollow cylindrical tube (`segs` 3..4096) |
 | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear (tooth 0 on `+X`, center distance `m*(z1+z2)/2`, gear 2 rotated `180/z2` degrees for even `z2` or zero for odd `z2`). Rotate `cyl(bore, h)` with the 32-sided bore for a flush fit, or allow clearance. |
 | `extrude2d([(x,y), ...], z0, z1, holes=)` | Extrude closed 2D polygon with optional inner holes |
-| `revolve([(r,z), ...], segs=32)` | Lathe profile around Z. Open profiles close to `r=0`. For a ring, repeat the first point at the end. `segs` 3..128, so `segs=5` is five-sided. |
-| `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..128; warns if clamped) |
-| `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
-| `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
-| `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
+| `revolve([(r,z), ...], segs=32, tol=)` | Lathe profile around Z. Open profiles close to `r=0`. For a ring, repeat the first point at the end. `segs` 3..4096, so `segs=5` is five-sided. |
+| `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..4096; warns if clamped) |
+| `thread(r0, r1, pitch, turns, segs=28)` | Watertight helical screw thread (`segs` 12..2048) |
+| `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08, segs=16, tol=)` | Curved handle / arc sweep (`segs` 4..4096) |
+| `tube([(x,y,z), ...], r=0.08, segs=12, tol=)` | Polyline pipe sweep (`segs` 6..4096) |
 | `sheet([[(x,y,z), ...], ...], t=0.02)` | Thickened surface through a grid of points (cloth, canopy, curved panel) |
 | `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text |
 | `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `sculta-server`) |
+
+- **Chord tolerance (`tol=<length>`):** Optional max chord deviation in script units on `cyl`, `cone`, `pipe`, `sphere`, `torus`, `revolve`, `arc_tube`, and `tube` (`tol > 0`). Computes `segs = ceil(pi / acos(1 - tol / r))` from the primitive's largest radius `r`, clamped to its supported range. If both `segs` and `tol` are supplied, `segs` wins with a warning.
 
 ### Operations & Selectors
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.

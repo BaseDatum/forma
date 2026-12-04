@@ -1923,6 +1923,15 @@ impl Scene {
                 "sphere requires positive radius (r={r})"
             )));
         }
+        let u_c = crate::limits::clamp_range(u, crate::limits::SPHERE_U_SEGS);
+        let v_c = crate::limits::clamp_range(v, crate::limits::SPHERE_V_SEGS);
+        let est_faces = u_c.saturating_mul(v_c);
+        if self.max_faces_per_part > 0 && est_faces > self.max_faces_per_part {
+            return Err(SceneError::OpFailed(format!(
+                "part '{name}' has {est_faces} faces, exceeding safety budget ({})",
+                self.max_faces_per_part
+            )));
+        }
         let op = self.next_op();
         let mut m = primitives::make_sphere(r, u, v, op);
         m.translate(at);
@@ -1939,6 +1948,15 @@ impl Scene {
         at: Vec3,
     ) -> Result<MeshInvariants, SceneError> {
         primitives::validate_torus_radii(major, minor).map_err(SceneError::OpFailed)?;
+        let maj_c = crate::limits::clamp_range(maj_s, crate::limits::TORUS_MAJOR_SEGS);
+        let min_c = crate::limits::clamp_range(min_s, crate::limits::TORUS_MINOR_SEGS);
+        let est_faces = maj_c.saturating_mul(min_c);
+        if self.max_faces_per_part > 0 && est_faces > self.max_faces_per_part {
+            return Err(SceneError::OpFailed(format!(
+                "part '{name}' has {est_faces} faces, exceeding safety budget ({})",
+                self.max_faces_per_part
+            )));
+        }
         let op = self.next_op();
         let mut m = primitives::make_torus(major, minor, maj_s, min_s, op);
         m.translate(at);
@@ -1995,6 +2013,18 @@ impl Scene {
         ring_segs: usize,
         closed: bool,
     ) -> Result<MeshInvariants, SceneError> {
+        let ring_c = crate::limits::clamp_range(ring_segs, crate::limits::TUBE_RING_SEGS);
+        let min_faces = if closed {
+            ring_c.saturating_mul(3)
+        } else {
+            ring_c.saturating_add(2)
+        };
+        if self.max_faces_per_part > 0 && pts.len() >= 2 && min_faces > self.max_faces_per_part {
+            return Err(SceneError::OpFailed(format!(
+                "part '{name}' has at least {min_faces} faces, exceeding safety budget ({})",
+                self.max_faces_per_part
+            )));
+        }
         let op = self.next_op();
         let m =
             primitives::make_tube(pts, r, ring_segs, closed, op).map_err(SceneError::OpFailed)?;

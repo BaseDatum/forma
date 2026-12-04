@@ -55,21 +55,23 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | Primitive | Signature | Notes |
 | --- | --- | --- |
 | `box` | `box(sx, sy, sz, at=, z0=)` | Centered at origin unless `at` or `z0` is given. |
-| `cyl` | `cyl(r, h, segs=32, axis=z, at=, z0=)` | `segs=6` places vertices at `k * 60` degrees. |
-| `cone` | `cone(r0, r1, h, segs=32)` | Tapered frustum or cone when `r1=0`. |
-| `sphere` | `sphere(r, segs=32, rings=)` | Closed watertight UV/polyhedral sphere. `segs` sets the longitude sectors and `rings` the latitude bands (default `max(segs/2, 12)`, range 3-48), so `sphere(r, segs=6, rings=4)` gives a low-poly ball. |
+| `cyl` | `cyl(r, h, segs=32, tol=, axis=z, at=, z0=)` | `segs=6` places vertices at `k * 60` degrees. `segs` 3..=4096. |
+| `cone` | `cone(r0, r1, h, segs=32, tol=)` | Tapered frustum or cone when `r1=0`. `segs` 3..=4096. |
+| `sphere` | `sphere(r, segs=32, rings=, tol=)` | Closed watertight UV/polyhedral sphere. `segs` sets the longitude sectors (range 4-2048) and `rings` the latitude bands (default `max(segs/2, 12)`, range 3-1024), so `sphere(r, segs=6, rings=4)` gives a low-poly ball. |
 | `icosphere` | `icosphere(r, subdiv=1)` | Closed watertight icosphere: an icosahedron with every triangle split into four per subdivision level and the new vertices pushed out to `r`. `subdiv` 0-5 gives `20 * 4^subdiv` near-equal triangles (20 to 20,480) with no poles. Compact syntax is `new p ico 1 2` for radius 1 and level 2. Both dialects reject negative, fractional and over-limit levels. |
-| `torus` | `torus(R, r, segs=32, rings=)` | Major radius `R`, minor tube radius `r`. `segs` sets the segments around the ring (range 3-96) and `rings` the segments around the tube (default `max(segs/2, 12)`, range 3-48), so `torus(R, r, segs=6, rings=4)` gives a low-poly ring. |
-| `revolve` | `revolve([(r, z), ...], segs=32)` | Lathe profile around Z. Open profiles close to `r = 0`. For a hollow ring, repeat the first point as in `revolve([(5,0),(10,0),(10,5),(5,5),(5,0)])`. `segs` ranges 3-128, so a low count gives a faceted solid (`segs=5` is five-sided). |
-| `arc_tube` | `arc_tube(center=(x, y, z), rx=, rz=, start=-90, end=90, r=0.08)` | Swept tube along an XZ elliptical arc (degrees). |
-| `tube` | `tube([(x, y, z), ...], r=0.08)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. |
+| `torus` | `torus(R, r, segs=32, rings=, tol=)` | Major radius `R`, minor tube radius `r`. `segs` sets the segments around the ring (range 3-2048) and `rings` the segments around the tube (default `max(segs/2, 12)`, range 3-1024), so `torus(R, r, segs=6, rings=4)` gives a low-poly ring. |
+| `revolve` | `revolve([(r, z), ...], segs=32, tol=)` | Lathe profile around Z. Open profiles close to `r = 0`. For a hollow ring, repeat the first point as in `revolve([(5,0),(10,0),(10,5),(5,5),(5,0)])`. `segs` ranges 3-4096, so a low count gives a faceted solid (`segs=5` is five-sided). |
+| `arc_tube` | `arc_tube(center=(x, y, z), rx=, rz=, start=-90, end=90, r=0.08, segs=16, tol=)` | Swept tube along an XZ elliptical arc (degrees). `segs` 4..=4096. |
+| `tube` | `tube([(x, y, z), ...], r=0.08, segs=12, tol=)` | Circular tube along a 3D polyline or `bezier()`/`nurbs()` path. `segs` 6..=4096. |
 | `extrude2d` | `extrude2d([(x, y), ...], z0, z1, holes=)` | Watertight 2D polygon extrusion with optional inner hole loops. |
-| `pipe` | `pipe(ro, ri, h)` | Hollow cylinder (outer radius `ro`, inner radius `ri`); `segs=32`, range 3-128. |
+| `pipe` | `pipe(ro, ri, h, segs=32, tol=)` | Hollow cylinder (outer radius `ro`, inner radius `ri`); `segs=32`, range 3-4096. |
 | `gear` | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear with tooth 0 on `+X`. Use center distance `m*(z1+z2)/2` and rotate the second gear by `180/z2` degrees for even `z2` or zero for odd `z2`. The 32-sided bore rotates with the gear. For a flush fit, rotate `cyl(bore, h)` by the same angle. Offsets of a whole facet (11.25°) also align. Otherwise use a smaller shaft to avoid `PART_INTERSECTION`. |
-| `loft` | `loft([(z, [(x, y), ...]), ...])` | Equal-size profiles connect their original corners directly. With different vertex counts, `segs` (default 24, range 8–128) sets the ring size. Shorter profiles gain points along edges, longer ones are resampled by perimeter and may lose corners. Use `exact=true` to reject mismatched counts. |
-| `thread` | `thread(r0, r1, pitch, turns)` | Helical screw thread solid (`r0`/`r_minor`, `r1`/`r_major`). |
+| `loft` | `loft([(z, [(x, y), ...]), ...])` | Equal-size profiles connect their original corners directly. With different vertex counts, `segs` (default 24, range 8–4096) sets the ring size. Shorter profiles gain points along edges, longer ones are resampled by perimeter and may lose corners. Use `exact=true` to reject mismatched counts. |
+| `thread` | `thread(r0, r1, pitch, turns, segs=28)` | Helical screw thread solid (`r0`/`r_minor`, `r1`/`r_major`). `segs` 12..=2048. |
 | `sweep` | `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` | Parallel-transport 3D rail sweep with optional taper and twist. |
 | `text3d` | `text3d("TEXT", height=0.5, depth=0.1)` | Watertight 3D extruded vector text (`size=` alias supported). |
+
+**Chord-tolerance tessellation (`tol=<length>`):** `cyl`, `cone`, `pipe`, `sphere`, `torus`, `revolve`, `arc_tube`, and `tube` accept an optional `tol` keyword specifying maximum chord deviation in the script's units (`tol > 0`). When `tol` is given without `segs`, Sculta computes `segs = ceil(pi / acos(1 - tol / r))` using the primitive's largest radius `r`, clamped to the primitive's supported range (emitting a warning if clamped). If both `segs` and `tol` are given, `segs` wins and a warning is emitted.
 
 ## Core `Sculta-Pipe` operators and queries
 
