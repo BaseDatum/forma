@@ -23,7 +23,7 @@
 mod boxes;
 
 use crate::analytic::SurfaceRef;
-use crate::bvh4::Bvh4;
+use crate::bvh4::{Bvh4, EMPTY_CHILD};
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Face, LineageId, PolyMesh, Tag};
 use smallvec::SmallVec;
@@ -6904,7 +6904,9 @@ pub fn has_self_intersections(mesh: &PolyMesh) -> bool {
 }
 
 /// Candidate triangle-pair visits the strict/observe self-intersection check may spend.
-pub const SELF_INTERSECTION_BUDGET: u64 = 40_000_000;
+/// Sized for primitives at the raised segment limits (`crate::limits`), e.g. a 2048-segment
+/// sphere (~4.2M triangles).
+pub const SELF_INTERSECTION_BUDGET: u64 = 400_000_000;
 
 /// `has_self_intersections` with a work budget (candidate triangle pairs visited). Returns
 /// `Unverified` when the budget runs out before the mesh could be cleared.
@@ -6920,12 +6922,17 @@ pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (O
     }
     // World axes first; thin diagonal geometry that defeats axis-aligned boxes gets fast
     // probes in the dominant edge frame and deterministic fallback frames before spending the
-    // full budget.
-    let probe = budget.min(OVERLAP_WORLD_BUDGET);
-    let first = self_intersection_pass(mesh, None, probe);
-    if first.0 != OverlapCheck::Unverified || budget <= OVERLAP_WORLD_BUDGET {
+    // full budget. The world-axis pass scales with face count so healthy multi-million-triangle
+    // meshes (sphere/torus/thread at max segs) finish in one pass, while small pathological
+    // sliver layouts still switch frames early at OVERLAP_WORLD_BUDGET.
+    let world_budget = OVERLAP_WORLD_BUDGET
+        .max((mesh.faces.len() as u64).saturating_mul(96))
+        .min(budget);
+    let first = self_intersection_pass(mesh, None, world_budget);
+    if first.0 != OverlapCheck::Unverified || budget <= world_budget {
         return first;
     }
+    let probe = budget.min(OVERLAP_WORLD_BUDGET);
     let dom = dominant_edge_frame(mesh);
     let second = self_intersection_pass(mesh, Some(dom), probe);
     if second.0 != OverlapCheck::Unverified {
@@ -7565,35 +7572,122 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
         return (OverlapCheck::Clear, None);
     }
     let bvh = TriBvh::build(&tris);
-    let mut hits: Vec<u32> = Vec::with_capacity(32);
+    // Subtrees holding only j <= i, or only triangles sharing a vertex index with triangle i
+    // (pole and apex fans of high-resolution spheres, cones and revolves), are skipped whole:
+    // `si_pair_overlaps` rejects every such pair, so no tested pair is lost.
+    let meta = si_node_meta(&bvh.bvh, &tri_v);
 
     for i in 0..nt {
         let vi = tri_v[i];
         let ti = &tris[i];
-        bvh.query_aabb(&ti.aabb, aabb_eps, &mut hits);
-        work = work.saturating_add(hits.len() as u64 + 1);
+        let iu = i as u32;
+        work = work.saturating_add(1);
         if work > budget {
             return (OverlapCheck::Unverified, None);
         }
-        for &j_u32 in &hits {
-            let j = j_u32 as usize;
-            if j <= i {
-                continue;
-            }
-            let vj = tri_v[j];
-            if si_pair_overlaps(vi, ti, vj, &tris[j]) {
-                let witness = (mesh.verts[vi[0]]
-                    + mesh.verts[vi[1]]
-                    + mesh.verts[vi[2]]
-                    + mesh.verts[vj[0]]
-                    + mesh.verts[vj[1]]
-                    + mesh.verts[vj[2]])
-                    * (1.0 / 6.0);
-                return (OverlapCheck::Overlap, Some(witness));
-            }
+        if meta.is_empty() || meta[0].prunes(iu, vi) {
+            continue;
+        }
+        let mut hit: Option<[usize; 3]> = None;
+        let completed = bvh.bvh.for_each_aabb_overlap_pruned(
+            &ti.aabb,
+            aabb_eps,
+            |child| !meta[child as usize].prunes(iu, vi),
+            |leaf| {
+                work = work.saturating_add(leaf.len() as u64);
+                if work > budget {
+                    return false;
+                }
+                for &j_u32 in leaf {
+                    let j = j_u32 as usize;
+                    if j <= i {
+                        continue;
+                    }
+                    let vj = tri_v[j];
+                    if si_pair_overlaps(vi, ti, vj, &tris[j]) {
+                        hit = Some(vj);
+                        return false;
+                    }
+                }
+                true
+            },
+        );
+        if let Some(vj) = hit {
+            let witness = (mesh.verts[vi[0]]
+                + mesh.verts[vi[1]]
+                + mesh.verts[vi[2]]
+                + mesh.verts[vj[0]]
+                + mesh.verts[vj[1]]
+                + mesh.verts[vj[2]])
+                * (1.0 / 6.0);
+            return (OverlapCheck::Overlap, Some(witness));
+        }
+        if !completed {
+            return (OverlapCheck::Unverified, None);
         }
     }
     (OverlapCheck::Clear, None)
+}
+
+/// Per-[`Bvh4`]-node summary for [`self_intersection_pass`]: the largest triangle index below the
+/// node and the vertex indices (at most 3) that every triangle below it shares.
+#[derive(Clone, Copy)]
+struct SiNodeMeta {
+    max_idx: u32,
+    common: [usize; 3],
+    common_len: u8,
+}
+
+impl SiNodeMeta {
+    fn tri(idx: u32, verts: [usize; 3]) -> Self {
+        Self { max_idx: idx, common: verts, common_len: 3 }
+    }
+
+    fn merge(self, other: Self) -> Self {
+        let mut common = [0usize; 3];
+        let mut common_len = 0u8;
+        for &cv in &self.common[..self.common_len as usize] {
+            if other.common[..other.common_len as usize].contains(&cv) {
+                common[common_len as usize] = cv;
+                common_len += 1;
+            }
+        }
+        Self { max_idx: self.max_idx.max(other.max_idx), common, common_len }
+    }
+
+    /// True when triangle `i` (vertices `vi`) needs no test against anything below the node.
+    fn prunes(&self, i: u32, vi: [usize; 3]) -> bool {
+        self.max_idx <= i || self.common[..self.common_len as usize].iter().any(|cv| vi.contains(cv))
+    }
+}
+
+fn si_node_meta(bvh: &Bvh4, tri_v: &[[usize; 3]]) -> Vec<SiNodeMeta> {
+    let mut meta = vec![SiNodeMeta { max_idx: 0, common: [0; 3], common_len: 0 }; bvh.nodes.len()];
+    // `Bvh4::build` pushes every parent before its children, so a reverse sweep sees children first.
+    for ni in (0..bvh.nodes.len()).rev() {
+        let node = &bvh.nodes[ni];
+        let mut acc: Option<SiNodeMeta> = None;
+        for lane in 0..4 {
+            let c = node.child[lane];
+            if c == EMPTY_CHILD {
+                continue;
+            }
+            let cnt = node.count[lane] as usize;
+            let m = if cnt > 0 {
+                let leaf = &bvh.indices[c as usize..c as usize + cnt];
+                leaf[1..].iter().fold(SiNodeMeta::tri(leaf[0], tri_v[leaf[0] as usize]), |m, &t| {
+                    m.merge(SiNodeMeta::tri(t, tri_v[t as usize]))
+                })
+            } else {
+                meta[c as usize]
+            };
+            acc = Some(acc.map_or(m, |a| a.merge(m)));
+        }
+        if let Some(a) = acc {
+            meta[ni] = a;
+        }
+    }
+    meta
 }
 
 #[cfg(test)]

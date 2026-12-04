@@ -289,13 +289,30 @@ impl Bvh4 {
         eps: f64,
         mut visit_leaf: impl FnMut(&[u32]),
     ) {
+        self.for_each_aabb_overlap_pruned(query, eps, |_| true, |leaf| {
+            visit_leaf(leaf);
+            true
+        });
+    }
+
+    /// [`Self::for_each_aabb_overlap`] that also skips every internal node `n` (never the root)
+    /// for which `descend(n)` is `false`, and stops as soon as `visit_leaf` returns `false`.
+    /// Returns `false` iff `visit_leaf` aborted the traversal.
+    #[inline]
+    pub fn for_each_aabb_overlap_pruned(
+        &self,
+        query: &Aabb,
+        eps: f64,
+        mut descend: impl FnMut(u32) -> bool,
+        mut visit_leaf: impl FnMut(&[u32]) -> bool,
+    ) -> bool {
         if self.nodes.is_empty() || !query.is_valid() || eps.is_nan() {
-            return;
+            return true;
         }
         let qmin = query.min - Vec3::splat(eps);
         let qmax = query.max + Vec3::splat(eps);
         if qmin.x > qmax.x || qmin.y > qmax.y || qmin.z > qmax.z {
-            return;
+            return true;
         }
         let rb = &self.root_aabb;
         if rb.max.x < qmin.x
@@ -305,9 +322,8 @@ impl Bvh4 {
             || rb.max.z < qmin.z
             || rb.min.z > qmax.z
         {
-            return;
+            return true;
         }
-
         let qmin_x = F32x4::splat(f64_to_f32_down(qmin.x));
         let qmax_x = F32x4::splat(f64_to_f32_up(qmax.x));
         let qmin_y = F32x4::splat(f64_to_f32_down(qmin.y));
@@ -337,12 +353,15 @@ impl Bvh4 {
                 let cnt = node.count[lane];
                 if cnt > 0 {
                     let s = c as usize;
-                    visit_leaf(&self.indices[s..s + cnt as usize]);
-                } else {
+                    if !visit_leaf(&self.indices[s..s + cnt as usize]) {
+                        return false;
+                    }
+                } else if descend(c) {
                     stack.push(c);
                 }
             }
         }
+        true
     }
 
     /// Collect candidate primitive indices whose leaf lane AABB overlaps `query` padded by `eps`.
