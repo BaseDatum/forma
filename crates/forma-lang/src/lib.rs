@@ -387,4 +387,60 @@ mod tests {
         assert!(err.contains("80000"), "err={err}");
         assert!(err.contains("50000"), "err={err}");
     }
+
+    #[test]
+    fn test_high_res_primitives_strict_ok() {
+        // Exercises the exact CLI path (`Scene::new()` + `strict_manifold = true` + `eval_script`)
+        // across high-resolution curved primitives up to the raised segment limits.
+        let cases = [
+            ("sp330", "sp330 = sphere(1.6, segs=330)"),
+            ("sp_small", "sp_small = sphere(0.01, segs=384)"),
+            ("sp_large", "sp_large = sphere(100, segs=384)"),
+            ("sp512", "sp512 = sphere(1.6, segs=512)"),
+            ("sp1024", "sp1024 = sphere(1.6, segs=1024)"),
+            ("sp_tol", "sp_tol = sphere(1.6, tol=0.0001)"),
+            ("tor512", "tor512 = torus(1, 0.2, segs=512)"),
+            (
+                "rev4096",
+                "rev4096 = revolve([(0,0),(1,0),(1,1),(0.5,2),(0,2)], segs=4096)",
+            ),
+            ("thr2048", "thr2048 = thread(0.4, 0.5, 0.2, 4, segs=2048)"),
+        ];
+        for (name, script) in cases {
+            let mut s = Scene::new();
+            s.strict_manifold = true;
+            let obs = eval_script(&mut s, Dialect::Pipe, script)
+                .unwrap_or_else(|e| panic!("{name} failed strict eval: {e}"));
+            assert!(obs.ok, "{name}: {}", obs.text);
+            assert!(
+                obs.warnings.is_empty(),
+                "{name} emitted unexpected warnings: {:?}",
+                obs.warnings
+            );
+            assert!(s.get_part(name).is_ok(), "missing part {name}");
+        }
+    }
+
+    #[test]
+    #[ignore = "2048-seg 2D grids (>2M faces / >4M tris) take >10s in debug; run with cargo test --release -p forma-lang -- --ignored"]
+    fn test_high_res_max_2d_grids_strict_ok_release() {
+        let cases = [
+            ("sp2048", "sp2048 = sphere(1.6, segs=2048)"),
+            ("tor2048", "tor2048 = torus(1, 0.2, segs=2048)"),
+            ("thr_max", "thr_max = thread(0.4, 0.5, 0.2, 256, segs=2048)"),
+        ];
+        for (name, script) in cases {
+            let mut s = Scene::new();
+            s.strict_manifold = true;
+            let obs = eval_script(&mut s, Dialect::Pipe, script)
+                .unwrap_or_else(|e| panic!("{name} failed strict eval: {e}"));
+            assert!(obs.ok, "{name}: {}", obs.text);
+            assert!(
+                obs.warnings.is_empty(),
+                "{name} emitted unexpected warnings: {:?}",
+                obs.warnings
+            );
+            assert!(s.get_part(name).is_ok(), "missing part {name}");
+        }
+    }
 }
