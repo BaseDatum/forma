@@ -367,7 +367,14 @@ fn chain_primitive(s: &mut Scene, name: &str, rng: &mut Rng) -> Result<MeshInvar
                     .collect();
                 sections.push((if rng.usize(8) == 0 { extreme(rng) } else { k as f64 * 0.5 }, ring));
             }
-            return prim::make_loft(&sections, count(rng, &[8, 16]), op).and_then(|m| s.set_part(name, m).map_err(|e| e.to_string()));
+            let segs = count(rng, &[8, 16]);
+            let est = forma_core::limits::clamp_range(segs, forma_core::limits::LOFT_SEGS)
+                .saturating_mul(sections.len().saturating_sub(1))
+                .saturating_add(2);
+            if s.max_faces_per_part > 0 && est > s.max_faces_per_part {
+                return Err(format!("part '{name}' has {est} faces, exceeding safety budget ({})", s.max_faces_per_part));
+            }
+            return prim::make_loft(&sections, segs, op).and_then(|m| s.set_part(name, m).map_err(|e| e.to_string()));
         }
         6 => {
             let profile = [
@@ -390,14 +397,35 @@ fn chain_primitive(s: &mut Scene, name: &str, rng: &mut Rng) -> Result<MeshInvar
             s.add_extrude_2d(name, &pts, val(rng, -0.5, 0.0), val(rng, 0.2, 1.0))
         }
         8 => {
-            return prim::make_pipe(val(rng, 0.5, 1.0), val(rng, 0.1, 0.45), val(rng, 0.3, 2.0), count(rng, &[8, 24]), op)
+            let ro = val(rng, 0.5, 1.0);
+            let ri = val(rng, 0.1, 0.45);
+            let h = val(rng, 0.3, 2.0);
+            let segs = count(rng, &[8, 24]);
+            let est = forma_core::limits::clamp_range(segs, forma_core::limits::PIPE_SEGS).saturating_mul(4);
+            if s.max_faces_per_part > 0 && est > s.max_faces_per_part {
+                return Err(format!("part '{name}' has {est} faces, exceeding safety budget ({})", s.max_faces_per_part));
+            }
+            return prim::make_pipe(ro, ri, h, segs, op)
                 .and_then(|m| s.set_part(name, m).map_err(|e| e.to_string()));
         }
         9 => {
             // Issue #258: exercise make_thread with sane + extreme arguments.
             let r_min = val(rng, 0.2, 0.6);
             let r_maj = r_min + val(rng, 0.04, 0.2);
-            return prim::make_thread(r_min, r_maj, val(rng, 0.1, 0.4), val(rng, 0.5, 4.0), count(rng, &[12, 24]), op)
+            let pitch = val(rng, 0.1, 0.4);
+            let turns = val(rng, 0.5, 4.0);
+            let segs = count(rng, &[12, 24]);
+            let est_segs = forma_core::limits::clamp_range(segs, forma_core::limits::THREAD_SEGS);
+            let est_rings = if turns.is_finite() && turns > 0.25 {
+                forma_core::limits::clamp_range((turns * 8.0).ceil() as usize, forma_core::limits::THREAD_RINGS)
+            } else {
+                forma_core::limits::THREAD_RINGS.0
+            };
+            let est = est_segs.saturating_mul(est_rings).saturating_add(2);
+            if s.max_faces_per_part > 0 && est > s.max_faces_per_part {
+                return Err(format!("part '{name}' has {est} faces, exceeding safety budget ({})", s.max_faces_per_part));
+            }
+            return prim::make_thread(r_min, r_maj, pitch, turns, segs, op)
                 .and_then(|m| s.set_part(name, m).map_err(|e| e.to_string()));
         }
         10 => {
@@ -419,18 +447,21 @@ fn chain_primitive(s: &mut Scene, name: &str, rng: &mut Rng) -> Result<MeshInvar
         }
         11 => {
             // Issue #258: exercise make_arc_tube with sane + extreme spans and radii.
-            return prim::make_arc_tube(
-                at,
-                val(rng, 0.4, 1.2),
-                val(rng, 0.4, 1.2),
-                val(rng, -45.0, 45.0),
-                val(rng, 90.0, 270.0),
-                val(rng, 0.05, 0.2),
-                count(rng, &[8, 16]),
-                count(rng, &[6, 12]),
-                op,
-            )
-            .and_then(|m| s.set_part(name, m).map_err(|e| e.to_string()));
+            let rx = val(rng, 0.4, 1.2);
+            let rz = val(rng, 0.4, 1.2);
+            let start = val(rng, -45.0, 45.0);
+            let end = val(rng, 90.0, 270.0);
+            let tube_r = val(rng, 0.05, 0.2);
+            let arc_segs = count(rng, &[8, 16]);
+            let ring_segs = count(rng, &[6, 12]);
+            let est = forma_core::limits::clamp_range(arc_segs, forma_core::limits::ARC_TUBE_SEGS)
+                .saturating_mul(forma_core::limits::clamp_range(ring_segs, forma_core::limits::TUBE_RING_SEGS))
+                .saturating_add(2);
+            if s.max_faces_per_part > 0 && est > s.max_faces_per_part {
+                return Err(format!("part '{name}' has {est} faces, exceeding safety budget ({})", s.max_faces_per_part));
+            }
+            return prim::make_arc_tube(at, rx, rz, start, end, tube_r, arc_segs, ring_segs, op)
+                .and_then(|m| s.set_part(name, m).map_err(|e| e.to_string()));
         }
         _ => {
             if rng.usize(2) == 0 {
